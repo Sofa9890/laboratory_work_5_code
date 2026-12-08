@@ -1,0 +1,40 @@
+name: Проверка бронирования
+on: [push, workflow_dispatch]
+permissions:
+  contents: read
+jobs:
+  booking:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -r requirements.txt
+      - run: pytest -m unit
+      - run: docker compose up --build --wait --wait-timeout 120
+      - name: Два прогона на PostgreSQL
+        run: |
+          set -a
+          . ./.env
+          set +a
+          pytest -m integration
+          pytest -m integration
+      - name: Создание, пересечение и сохранность после перезапуска
+        run: |
+          book() {
+            curl -sS -o /tmp/booking.json -w '%{http_code}' \
+              -H 'Content-Type: application/json' \
+              -d "{\"room_id\":1,\"organizer\":\"Anna\",\"start_time\":\"2026-01-01T$1\",\"end_time\":\"2026-01-01T$2\"}" \
+              http://127.0.0.1:8000/bookings
+          }
+          test "$(book 12:00:00 13:00:00)" = 201
+          test "$(book 12:30:00 13:30:00)" = 400
+          docker compose down
+          docker compose up --wait --wait-timeout 120
+          test "$(book 12:30:00 13:30:00)" = 400
+      - if: failure()
+        run: docker compose logs --no-color
+      - if: always()
+        run: docker compose down -v
